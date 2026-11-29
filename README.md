@@ -6,8 +6,6 @@ Recovery snapshot dated 29 November 2026 IST.
 
 This document restores the VoiceBridge AI product plan and its rationale. It is a planning backup, not evidence of a built product. The latest recovered direction is a multilingual Indian voice-to-action assistant with a responsive PWA, a server execution engine and an optional local companion. Finish the document-to-email workflow before adding secondary features.
 
-Source of truth: Hackathon Plan Evaluation, conversation 6b09e1be-43a8-83ea-9cb8-f4cdbe9609dd. Conversation link: chatgpt-conversation://6b09e1be-43a8-83ea-9cb8-f4cdbe9609dd
-
 The source reader returned five turns and no older-page cursor. Three assistant replies were cut at 20,000 characters: the competitor analysis, final master plan and jury audit. No attachments were returned. Their missing tails, earlier proposal, activities, Round 1 rules, original RightCare and WorkOrder Voice descriptions, detailed API/repository plans, and original schedule cannot be recovered from this export. Do not treat absence here as proof they were never discussed. Appendix A preserves all available prose, with readable links and missing-source markers.
 
 Status labels used throughout: DECIDED means the latest recovered plan; PLANNED means proposed work; CONDITIONAL means dependent on access, time or testing; UNMEASURED means no experimental evidence; UNRECOVERED means unavailable source detail. None of these labels implies implementation.
