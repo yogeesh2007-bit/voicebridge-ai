@@ -1,8 +1,8 @@
-from typing import Dict
-from .storage import new_session_id, session_workspace
-from .schemas import SessionState, SessionCreate
 
-_SESSIONS: Dict[str, SessionState] = {}
+from .schemas import SessionCreate, SessionState
+from .storage import new_session_id, session_workspace
+
+_SESSIONS: dict[str, SessionState] = {}
 
 
 def create_session(req: SessionCreate) -> SessionState:

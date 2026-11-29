@@ -1,5 +1,6 @@
 import re
-from .schemas import LanguageCode, IntentResponse
+
+from .schemas import IntentResponse, LanguageCode
 
 # Outcome-based patterns
 OUTCOME_PATTERNS = [
@@ -21,8 +22,7 @@ def parse(transcript: str, language: LanguageCode) -> IntentResponse:
             intent = name
             break
     # outcome-first phrasing
-    if "help me" in t or "apply" in t:
-        if "resume" in t or "internship" in t or "email" in t:
+    if ("help me" in t or "apply" in t) and ("resume" in t or "internship" in t or "email" in t):
             intent = "document_to_email"
 
     entities = {}

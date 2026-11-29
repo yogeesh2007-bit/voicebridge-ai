@@ -1,18 +1,28 @@
-import base64, os, io
-from fastapi import FastAPI, UploadFile, File, Form, HTTPException
-from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
-from pathlib import Path
+import base64
 
-from app.config import WORKSPACE_ROOT
-from app.schemas import *
-from app.sessions import create_session, get_session, update_session, reset_session_state
-from app.storage import session_workspace, safe_join, list_files
-from app.speech import transcribe, text_fallback, is_available
 from app.intent import parse as parse_intent
-from app.workflows import (create_task, get_task, cancel_task, select_document,
-                           run_document_to_email, run_create_invoice, list_candidate_docs,
-                           artifacts_for_task)
+from app.schemas import *
+from app.sessions import (
+    create_session,
+    get_session,
+    reset_session_state,
+    update_session,
+)
+from app.speech import is_available, text_fallback, transcribe
+from app.storage import safe_join, session_workspace
+from app.workflows import (
+    artifacts_for_task,
+    cancel_task,
+    create_task,
+    get_task,
+    list_candidate_docs,
+    run_create_invoice,
+    run_document_to_email,
+    select_document,
+)
+from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 
 app = FastAPI(title="VoiceBridge AI", version="0.1.0")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_credentials=True,
@@ -60,7 +70,7 @@ def session_reset(sid: str):
 @app.post("/api/session/{sid}/preferences", response_model=SessionState)
 def session_prefs(sid: str, req: PreferenceUpdate):
     try:
-        st = get_session(sid)
+        get_session(sid)
     except KeyError:
         raise HTTPException(404, "session not found")
     kwargs = {}
@@ -87,7 +97,7 @@ def audio_transcribe(req: TranscribeRequest):
     if req.audio_base64:
         try:
             audio_bytes = base64.b64decode(req.audio_base64)
-        except Exception:
+        except (ValueError, RuntimeError):
             raise HTTPException(400, "bad audio")
         t, lang, prov = transcribe(audio_bytes, req.language_hint)
         if not t:
@@ -135,14 +145,14 @@ def task_documents(tid: str):
 
 
 @app.post("/api/task/{tid}/select-document")
-def task_select_document(tid: str, choice_index: int = None, filename: str = None):
+def task_select_document(tid: str, choice_index: int | None = None, filename: str | None = None):
     ts = get_task(tid)
     res = select_document(ts.session_id, ts, choice_index=choice_index, filename=filename)
     return res
 
 
 @app.post("/api/task/{tid}/run")
-def task_run(tid: str, payload: dict = None):
+def task_run(tid: str, payload: dict | None = None):
     ts = get_task(tid)
     payload = payload or {}
     if ts.workflow == "document_to_email":
@@ -206,7 +216,7 @@ def download_artifact(sid: str, path: str):
 
 
 @app.post("/api/upload/{sid}")
-async def upload(sid: str, file: UploadFile = File(...)):
+async def upload(sid: str, file: UploadFile = File(...)):  # noqa: B008
     try:
         get_session(sid)
     except KeyError:
@@ -223,7 +233,7 @@ async def upload(sid: str, file: UploadFile = File(...)):
 @app.post("/api/reset-session-data/{sid}")
 def reset_data(sid: str):
     try:
-        st = reset_session_state(sid)
+        reset_session_state(sid)
     except KeyError:
         raise HTTPException(404, "session not found")
     return {"status": "reset", "session_id": sid}

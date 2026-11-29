@@ -1,6 +1,7 @@
-from typing import Any, Dict, List, Optional
-from pydantic import BaseModel, Field
 from enum import Enum
+from typing import Any
+
+from pydantic import BaseModel, Field
 
 
 class LanguageCode(str, Enum):
@@ -24,16 +25,16 @@ class RiskLevel(str, Enum):
 class VapStep(BaseModel):
     action: str
     status: str  # pending/verified/failed/skipped
-    detail: Optional[str] = None
+    detail: str | None = None
 
 
 class ToolContract(BaseModel):
     name: str
-    arguments: Dict[str, Any] = Field(default_factory=dict)
+    arguments: dict[str, Any] = Field(default_factory=dict)
     required_capability: str
     risk_level: RiskLevel
     requires_confirmation: bool = False
-    verification: List[str] = Field(default_factory=list)
+    verification: list[str] = Field(default_factory=list)
 
 
 class SessionCreate(BaseModel):
@@ -49,15 +50,15 @@ class SessionState(BaseModel):
     preferred_reply_language: LanguageCode = LanguageCode.EN
     assistance_level: str = "beginner"
     simple_mode: bool = True
-    authorized_workspace: Optional[str] = None
-    recent_tasks: List[str] = Field(default_factory=list)
+    authorized_workspace: str | None = None
+    recent_tasks: list[str] = Field(default_factory=list)
 
 
 class TranscribeRequest(BaseModel):
     session_id: str
-    audio_base64: Optional[str] = None
-    text: Optional[str] = None  # text fallback
-    language_hint: Optional[LanguageCode] = None
+    audio_base64: str | None = None
+    text: str | None = None  # text fallback
+    language_hint: LanguageCode | None = None
 
 
 class TranscribeResponse(BaseModel):
@@ -75,16 +76,16 @@ class IntentRequest(BaseModel):
 
 class IntentResponse(BaseModel):
     intent: str
-    entities: Dict[str, Any] = Field(default_factory=dict)
+    entities: dict[str, Any] = Field(default_factory=dict)
     needs_clarification: bool = False
-    clarification_question: Optional[str] = None
+    clarification_question: str | None = None
 
 
 class TaskCreate(BaseModel):
     session_id: str
     intent: str
-    entities: Dict[str, Any] = Field(default_factory=dict)
-    outcome_text: Optional[str] = None
+    entities: dict[str, Any] = Field(default_factory=dict)
+    outcome_text: str | None = None
 
 
 class TaskState(BaseModel):
@@ -92,17 +93,17 @@ class TaskState(BaseModel):
     session_id: str
     workflow: str
     status: str  # created/clarifying/awaiting_confirmation/running/completed/failed/cancelled
-    entities: Dict[str, Any] = Field(default_factory=dict)
-    steps: List[VapStep] = Field(default_factory=list)
-    artifacts: List[str] = Field(default_factory=list)
-    receipt: Optional[Dict[str, Any]] = None
-    error: Optional[str] = None
+    entities: dict[str, Any] = Field(default_factory=dict)
+    steps: list[VapStep] = Field(default_factory=list)
+    artifacts: list[str] = Field(default_factory=list)
+    receipt: dict[str, Any] | None = None
+    error: str | None = None
 
 
 class ConfirmRequest(BaseModel):
     task_id: str
     approved: bool
-    current_arguments: Dict[str, Any] = Field(default_factory=dict)
+    current_arguments: dict[str, Any] = Field(default_factory=dict)
 
 
 class CancelRequest(BaseModel):
@@ -110,11 +111,11 @@ class CancelRequest(BaseModel):
 
 
 class PreferenceUpdate(BaseModel):
-    preferred_input_language: Optional[LanguageCode] = None
-    preferred_reply_language: Optional[LanguageCode] = None
-    assistance_level: Optional[str] = None
-    simple_mode: Optional[bool] = None
-    speaking_speed: Optional[float] = None
+    preferred_input_language: LanguageCode | None = None
+    preferred_reply_language: LanguageCode | None = None
+    assistance_level: str | None = None
+    simple_mode: bool | None = None
+    speaking_speed: float | None = None
 
 
 class ArtifactMeta(BaseModel):
@@ -122,4 +123,4 @@ class ArtifactMeta(BaseModel):
     filename: str
     mime_type: str
     size_bytes: int
-    task_id: Optional[str] = None
+    task_id: str | None = None

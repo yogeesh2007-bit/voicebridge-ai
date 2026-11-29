@@ -1,13 +1,14 @@
-import base64, io, os, tempfile
-from typing import Tuple
-from .config import WHISPER_MODEL, WHISPER_DEVICE
+import os
+import tempfile
+
+from .config import WHISPER_DEVICE, WHISPER_MODEL
 from .schemas import LanguageCode
 
 # Optional Faster Whisper
 try:
     from faster_whisper import WhisperModel  # type: ignore
     _FW_AVAILABLE = True
-except Exception:
+except (ImportError, RuntimeError, OSError):
     _FW_AVAILABLE = False
 
 _MODEL = None
@@ -20,7 +21,7 @@ def _get_model():
     if _MODEL is None:
         try:
             _MODEL = WhisperModel(WHISPER_MODEL, device=WHISPER_DEVICE, compute_type="int8")
-        except Exception:
+        except (ImportError, RuntimeError, OSError):
             _MODEL = None
     return _MODEL
 
@@ -32,7 +33,7 @@ LANG_MAP = {
 }
 
 
-def transcribe(audio_bytes: bytes, hint: LanguageCode = None) -> Tuple[str, LanguageCode, str]:
+def transcribe(audio_bytes: bytes, hint: LanguageCode = None) -> tuple[str, LanguageCode, str]:
     """Returns (transcript, language, provider). Falls back to text-only if no model."""
     model = _get_model()
     if model is None or not audio_bytes:
@@ -48,11 +49,11 @@ def transcribe(audio_bytes: bytes, hint: LanguageCode = None) -> Tuple[str, Lang
             lang = hint
         os.unlink(path)
         return (text, lang, "faster-whisper")
-    except Exception as e:
+    except (RuntimeError, OSError, ValueError) as e:
         return ("", LanguageCode.EN, f"error: {e}")
 
 
-def text_fallback(text: str, hint: LanguageCode = None) -> Tuple[str, LanguageCode, str]:
+def text_fallback(text: str, hint: LanguageCode = None) -> tuple[str, LanguageCode, str]:
     return (text, hint or LanguageCode.EN, "text-input")
 
 

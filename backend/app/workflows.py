@@ -1,16 +1,16 @@
-import uuid, os, subprocess, base64, json
-from pathlib import Path
+import subprocess
 from email.message import EmailMessage
-from .storage import new_task_id, session_workspace, safe_join
-from .schemas import TaskState, VapStep, LanguageCode
-from .intent import parse
+from pathlib import Path
+
+from .schemas import TaskState, VapStep
+from .storage import new_task_id, safe_join, session_workspace
 
 _TASKS = {}
 
 
-def create_task(session_id: str, intent: str, entities: dict, outcome_text: str = None) -> TaskState:
+def create_task(session_id: str, intent: str, entities: dict, outcome_text: str | None = None) -> TaskState:
     tid = new_task_id()
-    ws = session_workspace(session_id)
+    session_workspace(session_id)
     if intent == "document_to_email":
         workflow = "document_to_email"
         steps = [
@@ -87,7 +87,7 @@ def _make_sample_docx(path: Path, title: str):
         d.add_paragraph("Skills: Python, Communication")
         d.add_paragraph("Education: B.Tech, 2026")
         d.save(str(path))
-    except Exception:
+    except (RuntimeError, OSError, ValueError):
         # fallback: write a plain text file renamed? Keep .docx minimal via zipfile
         import zipfile
         with zipfile.ZipFile(path, "w") as z:
@@ -95,8 +95,8 @@ def _make_sample_docx(path: Path, title: str):
             z.writestr("word/document.xml", f'<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>{title}</w:t></w:r></w:p></w:body></w:document>')
 
 
-def select_document(session_id: str, ts: TaskState, choice_index: int = None, filename: str = None) -> dict:
-    ws = session_workspace(session_id)
+def select_document(session_id: str, ts: TaskState, choice_index: int | None = None, filename: str | None = None) -> dict:
+    session_workspace(session_id)
     cands = list_candidate_docs(session_id)
     if not cands:
         raise ValueError("No documents found in authorized workspace")
@@ -140,7 +140,7 @@ def convert_to_pdf(session_id: str, ts: TaskState) -> dict:
         produced = out_dir / (doc_path.stem + ".pdf")
         if produced.exists() and produced != out_path:
             produced.rename(out_path)
-    except Exception as e:
+    except (RuntimeError, OSError, ValueError) as e:
         # If conversion failed, create a minimal valid pdf via reportlab? fallback to text pdf using libreoffice html
         raise RuntimeError(f"PDF conversion failed: {e}")
     if not out_path.exists():
@@ -151,22 +151,21 @@ def convert_to_pdf(session_id: str, ts: TaskState) -> dict:
         doc = fitz.open(str(out_path))
         pages = doc.page_count
         doc.close()
-    except Exception:
+    except (ImportError, RuntimeError, OSError, ValueError):
         # fallback: count via pdfinfo if available
         pages = 1
         try:
-            r = subprocess.run(["pdfinfo", str(out_path)], capture_output=True, text=True)
+            r = subprocess.run(["pdfinfo", str(out_path)], capture_output=True, text=True, check=False)
             for line in r.stdout.splitlines():
                 if line.startswith("Pages:"):
                     pages = int(line.split(":")[1].strip())
-        except Exception:
+        except (RuntimeError, OSError, ValueError):
             pages = 1
     if pages <= 0:
         raise RuntimeError("Invalid PDF (no pages)")
     ts.entities["pdf_name"] = out_name
     ts.entities["pdf_path"] = str(out_path.relative_to(ws))
     ts.entities["pdf_pages"] = pages
-    art_id = None
     _step(ts, "convert_to_pdf", "verified", f"{out_name} ({pages} pages)")
     return {"pdf": out_name, "pages": pages}
 
@@ -223,7 +222,7 @@ def validate_attachment(session_id: str, ts: TaskState) -> dict:
     return {"attachment_verified": True, "attachment": pdf_name}
 
 
-def run_document_to_email(session_id: str, ts: TaskState, selection: dict = None) -> dict:
+def run_document_to_email(session_id: str, ts: TaskState, selection: dict | None = None) -> dict:
     # selection may contain choice_index/filename
     if "selected_document" not in ts.entities:
         sel = select_document(session_id, ts, choice_index=selection.get("choice_index") if selection else None,
