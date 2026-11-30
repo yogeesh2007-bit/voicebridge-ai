@@ -1,0 +1,10 @@
+services:
+  backend:
+    environment:
+      VOICEBRIDGE_SPEECH_URL: http://speech:8001
+  speech:
+    build: ./speech_service
+    environment:
+      VOICEBRIDGE_WHISPER_MODEL: /models/base
+    volumes:
+      - ${VOICEBRIDGE_WHISPER_MODEL_DIR:-./.speech-models/base}:/models/base:ro

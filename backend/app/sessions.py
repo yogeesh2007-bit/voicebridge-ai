@@ -20,6 +20,8 @@ def create_session(req: SessionCreate) -> SessionState:
 
 
 def get_session(sid: str) -> SessionState:
+    from .storage import _validate_id
+    _validate_id(sid)
     if sid not in _SESSIONS:
         raise KeyError("session not found")
     return _SESSIONS[sid]

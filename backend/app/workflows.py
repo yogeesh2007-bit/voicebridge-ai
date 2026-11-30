@@ -36,9 +36,17 @@ def create_task(session_id: str, intent: str, entities: dict, outcome_text: str 
 
 
 def get_task(tid: str) -> TaskState:
+    if not isinstance(tid, str) or not tid.startswith("task_"):
+        raise KeyError("task not found")
     if tid not in _TASKS:
         raise KeyError("task not found")
     return _TASKS[tid]
+
+def get_task_checked(tid: str) -> TaskState:
+    ts = get_task(tid)
+    from .sessions import get_session
+    get_session(ts.session_id)
+    return ts
 
 
 def cancel_task(tid: str) -> TaskState:
@@ -155,7 +163,7 @@ def convert_to_pdf(session_id: str, ts: TaskState) -> dict:
         # fallback: count via pdfinfo if available
         pages = 1
         try:
-            r = subprocess.run(["pdfinfo", str(out_path)], capture_output=True, text=True, check=False)
+            r = subprocess.run(["pdfinfo", str(out_path)], capture_output=True, text=True, check=False, timeout=30)
             for line in r.stdout.splitlines():
                 if line.startswith("Pages:"):
                     pages = int(line.split(":")[1].strip())
@@ -250,7 +258,7 @@ def build_receipt(ts: TaskState) -> dict:
         "email_sent": False,
         "requested_outcome": ts.entities.get("outcome_text"),
         "selected_company": ts.entities.get("company"),
-        "input_language": None,
+        "input_language": ts.entities.get("input_language"),
         "output_language": ts.entities.get("output_language", "en"),
         "authorization_scope": "draft preparation only",
     }
@@ -291,6 +299,8 @@ def run_create_invoice(session_id: str, ts: TaskState) -> dict:
         ts.status = "awaiting_confirmation"
         _step(ts, "validate_fields", "verified", f"{item} x{qty} @ {price}")
         return {"needs_confirmation": True, "summary": f"{item} {qty} x Rs{price} = Rs{total}"}
+    if ts.status == "completed":
+        return {"status": "completed", "total": e.get("total"), "duplicate": True}
     # persist
     ws = session_workspace(session_id)
     db = ws / "business.sqlite"

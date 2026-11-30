@@ -1,4 +1,92 @@
-import React from 'react'
-import ReactDOM from 'react-dom/client'
-import App from './App'
-ReactDOM.createRoot(document.getElementById('root')!).render(<React.StrictMode><App /></React.StrictMode>)
+import {useEffect,useRef,useState} from 'react';
+import {createRoot} from 'react-dom/client';
+import {browserRecognizer,type Recognizer} from './speech';
+import './style.css';
+import {Assistant,type AssistantHandle,type WorkflowContext} from './Assistant';
+import {VoicePanel,type VoiceHandle} from './VoicePanel';
+import {RecordedAudio,type RecordedAudioHandle} from './RecordedAudio';
+import {type IntentFeedback,validIntent} from './intent';
+import {normalizePhrase,joinSpeech} from './speech';
+import {BillEditor, sampleBill, type Bill} from './BillEditor';
+const examples = {
+  'Blank document': ['Untitled document',''],
+  'Proposal': ['Project proposal','Purpose\nDescribe the problem and desired outcome.\n\nApproach\nOutline the work and timeline.\n\nNext steps\nList decisions and actions.'],
+  'Resume': ['Asha Raman — Resume','Fictional example — replace with your details.\n\nProfile\nEngineering student interested in software and embedded systems.\n\nEducation\nElectronics and Communication Engineering\n\nProjects\nSensor data collection and reporting\n\nSkills\nPython, C, teamwork'],
+  'Bill / invoice': ['Example invoice','Fictional example — replace before use.\nInvoice number: DEMO-001\nFrom: [Not provided]\nBill to: [Not provided]\nPayment terms: [Not provided]']
+};
+function App(){
+ const [title,setTitle]=useState('Untitled document'),[body,setBody]=useState(''),[input,setInput]=useState(''),[status,setStatus]=useState('Checking export service…'),[pdf,setPdf]=useState(false),[busy,setBusy]=useState(false),[listening,setListening]=useState(false),[language,setLanguage]=useState('en-IN'),[warning,setWarning]=useState('');
+ const [bill,setBill]=useState<Bill|null>(null);
+ const [workflow,setWorkflow]=useState<WorkflowContext>({mode:'general',question:'',proposal:null});
+ const [feedback,setFeedback]=useState<IntentFeedback>({heard:'',understood:'',action:'',question:'',error:''});
+ const [recording,setRecording]=useState(false);
+ const [success,setSuccess]=useState(0);const history=useRef<{title:string;body:string;bill:Bill|null}[]>([]);
+ const recent=useRef<string[]>([]),lastInstruction=useRef(''),pendingRouting=useRef<{original:string;question:string}|null>(null),intentRequest=useRef<AbortController|null>(null);
+ const [voiceMode,setVoiceMode]=useState<'general'|'dictation'>('general');
+
+ const recordedAudio=useRef<RecordedAudioHandle|null>(null);
+ const voice=useRef<VoiceHandle|null>(null),assistant=useRef<AssistantHandle|null>(null),request=useRef<AbortController|null>(null),revision=useRef(0);
+ const [receipts,setReceipts]=useState<{action:string;detail:string;id?:string}[]>([]);
+ function receipt(action:string,detail:string,id?:string){if(action==='Action failed')setFeedback(value=>({...value,error:detail}));if(['Revision approved','Draft approved','Output file validated'].includes(action))setSuccess(value=>value+1);setReceipts(items=>[...items.slice(-29),{action,detail,id}]);}
+const Recognition=browserRecognizer();
+ useEffect(()=>{try{const saved=JSON.parse(localStorage.getItem('voicebridge-document')||'null');if(saved&&typeof saved.title==='string'&&typeof saved.body==='string'){setTitle(saved.title);setBody(saved.body);setBill(saved.bill||null);if(Array.isArray(saved.history))history.current=saved.history.filter((item:any)=>item&&typeof item.title==='string'&&typeof item.body==='string').slice(-20)}}catch{setWarning('Local saving unavailable. Download a copy.')}
+ const controller=new AbortController();fetch('/api/capabilities',{signal:controller.signal}).then(async r=>{if(!r.ok)throw Error();const data=await r.json();setPdf(data.conversion_available);setStatus(data.conversion_available?'Ready. Start with your words or choose an example.':'PDF unavailable. DOCX export is available.')}).catch(()=>{if(!controller.signal.aborted)setStatus('Export service unavailable. Keep editing and retry export.')});return()=>{controller.abort();request.current?.abort();voice.current?.disable()};},[]);
+ function update(t:string,b:string,nextBill:Bill|null=bill){revision.current++;setTitle(t);setBody(b);setBill(nextBill);try{localStorage.setItem('voicebridge-document',JSON.stringify({title:t,body:b,bill:nextBill,history:history.current}))}catch{setWarning('Local saving unavailable. Download a copy.')}}
+ function commitDocument(t:string,b:string,nextBill:Bill|null=bill){history.current=[...history.current.slice(-19),{title,body,bill:bill?structuredClone(bill):null}];update(t,b,nextBill);}
+ function undo(){const previous=history.current.pop();if(!previous)return 'There is no approved document change to undo.';update(previous.title,previous.body,previous.bill);assistant.current?.discard();receipt('Document edit undone','Restored the previous document snapshot; exported files were not deleted.');setSuccess(v=>v+1);return 'The previous document revision is restored. Completed exports were not deleted.';}
+ function dictate(receive?: (text:string)=>void){voice.current?.dictate(text=>{if(receive)receive(text);else setInput(previous=>joinSpeech(previous,text));setStatus('Transcript ready. Review it before drafting or applying changes.');});}
+ function cancelWork(){intentRequest.current?.abort();intentRequest.current=null;recordedAudio.current?.cancel();request.current?.abort();request.current=null;assistant.current?.cancel();setBusy(false);}
+ function cancel(){cancelWork();voice.current?.disable();setListening(false);setStatus('Cancelled. Your document and completed exports are preserved.');}
+ async function download(format:'docx'|'pdf'){
+  if(request.current||!title.trim()||!body.trim())return {success:false,text:'Enter an applied document title and body before exporting, or wait for the current export.'};
+  const controller=new AbortController();request.current=controller;setBusy(true);const version=revision.current;setStatus(`Preparing ${format.toUpperCase()}…`);
+  try{
+   const response=await fetch('/api/documents/export',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({title,body,format,bill}),signal:controller.signal});
+   if(!response.ok){const error=await response.json();throw Error(typeof error.detail==='string'?error.detail:'Check document title and length.');}
+   const blob=await response.blob();const bytes=await blob.arrayBuffer();if(controller.signal.aborted)return {success:false,text:'Export cancelled. Existing files remain unchanged.'};
+   if(response.headers.get('X-VoiceBridge-Validated')!=='true')throw Error('The server did not validate the output file. No download was requested.');
+   const hash=response.headers.get('X-VoiceBridge-SHA256');
+   if(window.crypto?.subtle&&hash){const actual=[...new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))].map(x=>x.toString(16).padStart(2,'0')).join('');if(actual!==hash)throw Error('Downloaded bytes did not match the server hash.');}
+   const header=response.headers.get('Content-Disposition')||'';const encoded=header.match(/filename\*=UTF-8''([^;]+)/i)?.[1];const filename=encoded?decodeURIComponent(encoded):`document.${format}`;
+   const id=response.headers.get('X-VoiceBridge-Request-ID')||undefined;receipt('Document exported',`${filename}: backend produced ${blob.size} bytes.`,id);receipt('Output file validated',`${filename}: server validation passed; SHA-256 ${hash||'unavailable'}.`,id);
+   const url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download=filename;link.click();setTimeout(()=>URL.revokeObjectURL(url),30000);
+   const text=`${format.toUpperCase()} validated: ${filename}. Browser download requested.${version!==revision.current?' You edited during export; export again for those changes.':''}`;setStatus(text);return {success:true,text};
+  }catch(error){const text=controller.signal.aborted?'Export cancelled. Completed files and your document remain.':error instanceof Error?error.message:'Export failed. Please retry.';if(!controller.signal.aborted)setStatus(text);receipt('Action failed',text);return {success:false,text};}
+  finally{if(request.current===controller){request.current=null;setBusy(false);}}
+ }
+ async function voiceCommand(text:string):Promise<string>{
+  if(intentRequest.current)throw Error('An instruction is already being interpreted. Cancel it or wait.');
+  const current=assistant.current?.context()||workflow;const question=pendingRouting.current?.question||current.question;
+  const controller=new AbortController();intentRequest.current=controller;const version=revision.current;
+  setFeedback({heard:text,understood:'Interpreting the completed utterance…',action:'Pending interpretation',question:'',error:''});
+  try{
+   const response=await fetch('/api/assistant/intent',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({transcript:text,language,context:question?'clarification':current.proposal?'review':voiceMode==='dictation'?'dictation':'general',document:(title+'\n'+body).slice(0,12000),proposal:(current.proposal?.body||'').slice(0,12000),question,pending_confirmation:!!current.proposal,recent:recent.current}),signal:controller.signal});
+   const result=await response.json();if(!response.ok)throw Error(typeof result.detail==='string'?result.detail:'Intent routing failed; your document is unchanged.');
+   if(!validIntent(result))throw Error('Unvalidated intent; no action was executed.');
+   if(controller.signal.aborted)throw Error('Instruction cancelled. Completed work is unchanged.');
+   if(version!==revision.current)throw Error('The document changed during interpretation. Please retry against the current document.');
+   setFeedback({heard:text,understood:result.interpretation,action:result.intent,question:result.question,error:''});
+   recent.current=[...recent.current.slice(-5),text.slice(0,800)];receipt('Intent interpreted',result.intent+': '+result.interpretation,result.request_id);
+   // Interpretation and document work are sequential; the classifier never invokes tools.
+   intentRequest.current=null;
+   if(result.intent==='CLARIFICATION_REQUIRED'){pendingRouting.current={original:text,question:result.question};return result.question||'Should I add that to the document, or is that an instruction for me?';}
+   if(result.intent==='GENERAL_QUERY'||result.intent==='UNSUPPORTED')return result.question||result.interpretation;
+   if(result.intent==='CONFIRM_ACTION'){pendingRouting.current=null;return assistant.current?.apply()||'No pending proposal.';}
+   if(result.intent==='REJECT_ACTION'){pendingRouting.current=null;return assistant.current?.discard()||'No pending proposal.';}
+   if(result.intent==='UNDO_REVISION')return undo();
+   if(result.intent==='REDO_INSTRUCTION'){const question='What should I correct? You can give just the changed fact. Your current document is preserved.';pendingRouting.current={original:lastInstruction.current||text,question};setFeedback(p=>({...p,question}));return question;}
+   if(result.intent==='ASSISTANT_CONTROL'){const mode=result.mode||result.instruction;if(!['dictation','conversation','finish_dictation'].includes(mode))return 'Use the voice settings controls for that setting. Nothing was added to your document.';if(mode==='dictation'){setVoiceMode('dictation');voice.current?.setMode('dictation');return 'Document dictation mode. Speak your content; pauses will not submit. Finish with end dictation.';}if(mode==='finish_dictation'){setVoiceMode('general');voice.current?.setMode('conversation');return 'Dictation finished. Give a new instruction when ready.';}setVoiceMode('general');voice.current?.setMode('conversation');return 'Conversation mode. Tell me the next instruction.';}
+   if(result.intent==='READ_DOCUMENT'){if(!body.trim())return 'The document is empty.';let content=title+'. '+body;if(bill){const response=await fetch('/api/bills/calculate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(bill)});if(response.ok)content+=' '+(await response.json()).ledger;}return content;}
+   if(['EXPORT_PDF','EXPORT_DOCX','EXPORT_BOTH'].includes(result.intent)){let messages:string[]=[];for(const format of result.intent==='EXPORT_BOTH'?['pdf','docx'] as const:[result.intent==='EXPORT_PDF'?'pdf':'docx'] as const){const exported=await download(format);if(!exported.success)throw Error(messages.join(' ')+' '+exported.text);messages.push(exported.text);}return messages.join(' ');}
+   if(!assistant.current)throw Error('The document assistant is not ready.');
+   let intent=result.intent,instruction=text;
+   if(result.intent==='ANSWER_CLARIFICATION'&&pendingRouting.current){const pending=pendingRouting.current;pendingRouting.current=null;instruction=pending.original+'\nClarification question: '+pending.question+'\nUser answer/correction: '+text;intent=current.proposal||body.trim()?'REVISE_DOCUMENT':'CREATE_DOCUMENT';}
+   lastInstruction.current=instruction;
+   if(result.intent==='DICTATE_CONTENT'&&!current.proposal){const appended=joinSpeech(body,text);if(appended.length>50000)throw Error('This content would exceed the 50,000-character editor limit. Your transcript and document are preserved.');commitDocument(title,appended,bill);setSuccess(v=>v+1);receipt('Content appended','Literal supplied content added; Undo can restore the previous document.');return 'Your dictated content was added. You can continue, give a new instruction, or undo.';}
+   const reply=await assistant.current.perform(intent,instruction);return reply;
+  }catch(error){const message=error instanceof Error?error.message:'Instruction failed. Your document is unchanged.';setFeedback(p=>({...p,error:message}));throw Error(message);}
+  finally{if(intentRequest.current===controller)intentRequest.current=null;}
+ }
+ return <main><header><a href="/" className="brand">◈ VoiceBridge <span>AI</span></a><span className="badge">YOUR WORDS, READY TO SHARE</span></header><section className="intro"><p className="eyebrow">FROM A THOUGHT TO A DOCUMENT</p><h1>Say it. Shape it.<br/><span>Make it yours.</span></h1><p>Create letters, notes, proposals, resumes, bills, and more.<br/>Speak or type, edit your document, then take it with you.</p></section><VoicePanel recording={recording} onMode={mode=>setVoiceMode(mode==='dictation'?'dictation':'general')} feedback={feedback} workflow={workflow} success={success} onStopCapture={()=>recordedAudio.current?.cancel()} ref={voice} language={language} onLanguage={setLanguage} onListening={setListening} onCommand={voiceCommand} onCancel={cancelWork} onDiscard={()=>{assistant.current?.discard();pendingRouting.current=null;setFeedback(value=>({...value,question:'',action:'Pending action cancelled'}))}} onReset={()=>{assistant.current?.reset();setInput('');setReceipts([]);pendingRouting.current=null;recent.current=[];setFeedback({heard:'',understood:'',action:'',question:'',error:''})}}/><RecordedAudio onCapture={setRecording} ref={recordedAudio} language={language} onStart={()=>voice.current?.disable()} onTranscript={text=>voice.current?.importTranscript(text)}/><div className="workspace"><aside><section className="panel"><h2>1 · Start with your words</h2><p>Dictate or type a brief for drafting, or add your words directly to the document.</p><label htmlFor="language">Dictation language</label><select id="language" value={language} disabled={listening} onChange={e=>setLanguage(e.target.value)}><option value="en-IN">English (India)</option><option value="hi-IN">Hindi</option><option value="ta-IN">Tamil</option></select><button className="voice" disabled={!Recognition||listening||busy} onClick={()=>dictate()}>{listening?'● Listening…':'● Start dictation'}</button><p className="small">{Recognition?'Your browser may send audio to its speech service. Language support varies.':'Speech unavailable in this browser. Type below.'}</p><label htmlFor="input">Your text or transcript</label><textarea id="input" rows={6} maxLength={50000} value={input} onChange={e=>setInput(e.target.value)} placeholder="Meeting notes, a letter, a project idea…"/><button className="primary" disabled={!input.trim()||body.length+input.trim().length+(body?2:0)>50000} onClick={()=>{update(title,body+(body?'\n\n':'')+input.trim());setInput('');setStatus('Added to your document. Edit the preview to refine it.')}}>Add to document ↗</button></section><Assistant ref={assistant} onBrief={setInput} onReceipt={receipt} onContext={setWorkflow} bill={bill} brief={input} title={title} body={body} version={revision.current} onApply={commitDocument} onStatus={setStatus} onDictate={dictate} listening={listening} speechAvailable={!!Recognition}/><section className="panel"><h2>Need a starting point?</h2><p>Examples you can make your own.</p><div className="examples">{Object.entries(examples).map(([name,[t,b]])=><button key={name} onClick={()=>{if((body||title!=='Untitled document')&&!confirm('Replace the current document with this example?'))return;commitDocument(t,b,name==='Bill / invoice'?sampleBill:null);setStatus('Starter loaded. Edit the details before exporting.')}}>{name}</button>)}</div></section></aside><section className="editor"><div className="toolbar"><div><h2>2 · Edit your preview</h2><p>The title and text below are editable.</p></div><span className="small">{body.trim()?body.trim().split(/\s+/).length:0} words</span></div><div id="assistant-review"/><div className="paper"><label htmlFor="title">DOCUMENT TITLE</label><input id="title" maxLength={180} value={title} onChange={e=>update(e.target.value,body)}/><label htmlFor="body" className="sr-only">Document content</label><textarea id="body" maxLength={50000} value={body} onChange={e=>update(title,e.target.value)} placeholder="Your document starts here. Type directly, or add your words from the left."/><BillEditor bill={bill} onApply={next=>commitDocument(title,body,next)}/></div><div className="export"><div><strong>Ready to share?</strong><p>Export the current title and text.</p></div><button disabled={busy||!title.trim()||!body.trim()} onClick={()=>void download('docx')}>Download DOCX</button><button className="primary" disabled={busy||!pdf||!title.trim()||!body.trim()} onClick={()=>void download('pdf')}>Download PDF</button></div></section></div><section className="panel receipts" aria-label="Verified action receipts"><h2>Verified action receipts</h2><p>Only completed backend results and your approval appear here. Export validation does not prove that the browser saved a file to disk.</p><ol>{receipts.map((item,index)=><li key={index}><strong>{item.action}</strong>: {item.detail}{item.id&&<small> Request {item.id}</small>}</li>)}</ol></section><footer><p role="status" aria-live="polite">{status}</p>{(busy||listening)&&<button onClick={cancel}>Cancel</button>}{window.speechSynthesis&&<button onClick={()=>voice.current?.respond(status)}>Read status aloud</button>}</footer><p className="privacy">{warning||'Latest document saved in this browser. Export sends text to this app’s server for conversion. Preview pagination may differ from the exported file.'}</p></main>
+}
+createRoot(document.getElementById('root')!).render(<App/>);
